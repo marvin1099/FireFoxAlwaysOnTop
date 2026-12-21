@@ -77,6 +77,9 @@ if(BUILD_TESTING)
         src/result.cpp
         src/kwin_script.cpp
     )
+    if(UNIX AND NOT APPLE)
+        target_sources(always_on_top_tests PRIVATE src/install.cpp)
+    endif()
     target_include_directories(always_on_top_tests PRIVATE include)
     if(MSVC)
         target_compile_options(always_on_top_tests PRIVATE /W4 /permissive-)

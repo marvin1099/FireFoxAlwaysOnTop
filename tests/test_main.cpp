@@ -3,6 +3,16 @@
 #include "aot/platform.hpp"
 #include "aot/result.hpp"
 
+#ifdef __linux__
+#include "aot/install.hpp"
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#endif
+
 #include <cstdint>
 #include <iostream>
 #include <sstream>
@@ -17,6 +27,300 @@ void require(bool condition, const std::string& message)
         throw std::runtime_error(message);
     }
 }
+
+#ifdef __linux__
+class ScopedEnvironmentVariable {
+public:
+    ScopedEnvironmentVariable(const char* name, const std::string& value)
+        : ScopedEnvironmentVariable(name, std::optional<std::string>(value))
+    {
+    }
+
+    ScopedEnvironmentVariable(const char* name, std::nullopt_t)
+        : ScopedEnvironmentVariable(name, std::optional<std::string>{})
+    {
+    }
+
+    ~ScopedEnvironmentVariable()
+    {
+        if (previousValue_) {
+            ::setenv(name_.c_str(), previousValue_->c_str(), 1);
+        } else {
+            ::unsetenv(name_.c_str());
+        }
+    }
+
+    ScopedEnvironmentVariable(const ScopedEnvironmentVariable&) = delete;
+    ScopedEnvironmentVariable& operator=(const ScopedEnvironmentVariable&) = delete;
+
+private:
+    ScopedEnvironmentVariable(
+        const char* name,
+        std::optional<std::string> value
+    )
+        : name_(name)
+    {
+        const char* previous = std::getenv(name);
+        if (previous != nullptr) {
+            previousValue_ = previous;
+        }
+        const int status = value
+            ? ::setenv(name, value->c_str(), 1)
+            : ::unsetenv(name);
+        if (status != 0) {
+            throw std::runtime_error(
+                std::string("could not set environment variable ") + name
+            );
+        }
+    }
+
+    std::string name_;
+    std::optional<std::string> previousValue_;
+};
+
+class TemporaryDirectory {
+public:
+    TemporaryDirectory()
+    {
+        const auto timestamp = std::chrono::steady_clock::now()
+                                   .time_since_epoch()
+                                   .count();
+        path_ = std::filesystem::temp_directory_path()
+            / ("aot-installer-test-" + std::to_string(timestamp));
+        std::filesystem::create_directories(path_);
+    }
+
+    ~TemporaryDirectory()
+    {
+        std::error_code error;
+        std::filesystem::remove_all(path_, error);
+    }
+
+    const std::filesystem::path& path() const
+    {
+        return path_;
+    }
+
+private:
+    std::filesystem::path path_;
+};
+
+std::string readFile(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        throw std::runtime_error("could not read installed native host manifest");
+    }
+    return std::string(
+        std::istreambuf_iterator<char>(file),
+        std::istreambuf_iterator<char>()
+    );
+}
+
+void testLinuxDefaultManifestDirectories()
+{
+    TemporaryDirectory temporaryDirectory;
+    const auto home = temporaryDirectory.path() / "home";
+    const auto xdgConfigHome = temporaryDirectory.path() / "xdg-config";
+    ScopedEnvironmentVariable homeVariable("HOME", home.string());
+    ScopedEnvironmentVariable xdgVariable(
+        "XDG_CONFIG_HOME",
+        xdgConfigHome.string()
+    );
+
+    std::string error;
+    require(
+        aot::installFirefoxHost("/opt/always_on_top", error),
+        "default Linux host installation failed: " + error
+    );
+
+    const auto expectedManifest =
+        "{\n"
+        "  \"name\": \"always_on_top\",\n"
+        "  \"description\": \"Always on Top\",\n"
+        "  \"path\": \"/opt/always_on_top\",\n"
+        "  \"type\": \"stdio\",\n"
+        "  \"allowed_extensions\": "
+        "[\"{E6C93316-271E-4b3d-8D7E-FE11B4350AEB}\"]\n"
+        "}\n";
+    const auto xdgManifest = xdgConfigHome / "mozilla"
+        / "native-messaging-hosts" / "always_on_top.json";
+    const auto legacyManifest = home / ".mozilla"
+        / "native-messaging-hosts" / "always_on_top.json";
+    require(
+        readFile(xdgManifest) == expectedManifest,
+        "default installation did not write the XDG Firefox manifest"
+    );
+    require(
+        readFile(legacyManifest) == expectedManifest,
+        "default installation did not write the legacy Firefox manifest"
+    );
+}
+
+void testLinuxCustomManifestDirectory()
+{
+    TemporaryDirectory temporaryDirectory;
+    const auto home = temporaryDirectory.path() / "home";
+    ScopedEnvironmentVariable homeVariable("HOME", home.string());
+    ScopedEnvironmentVariable xdgVariable(
+        "XDG_CONFIG_HOME",
+        (temporaryDirectory.path() / "xdg-config").string()
+    );
+    const auto customDirectory =
+        temporaryDirectory.path() / "librewolf" / "native-messaging-hosts";
+    aot::InstallOptions options;
+    options.manifestDirectory = customDirectory;
+
+    std::string error;
+    require(
+        aot::installFirefoxHost(
+            "/opt/always_on_top",
+            error,
+            options
+        ),
+        "custom Linux host installation failed: " + error
+    );
+
+    require(
+        std::filesystem::exists(customDirectory / "always_on_top.json"),
+        "custom installation did not write the requested manifest"
+    );
+    require(
+        !std::filesystem::exists(
+            temporaryDirectory.path() / "xdg-config" / "mozilla"
+            / "native-messaging-hosts" / "always_on_top.json"
+        ),
+        "custom installation also wrote the XDG Firefox manifest"
+    );
+    require(
+        !std::filesystem::exists(
+            home / ".mozilla" / "native-messaging-hosts" / "always_on_top.json"
+        ),
+        "custom installation also wrote the legacy Firefox manifest"
+    );
+}
+
+void testLinuxBinaryInstallUsesDefaultDirectory()
+{
+    TemporaryDirectory temporaryDirectory;
+    const auto home = temporaryDirectory.path() / "home";
+    const auto xdgConfigHome = temporaryDirectory.path() / "xdg-config";
+    const auto sourcePath =
+        temporaryDirectory.path() / "downloads" / "always_on_top";
+    std::filesystem::create_directories(sourcePath.parent_path());
+    {
+        std::ofstream source(sourcePath, std::ios::binary);
+        source << "native host binary";
+    }
+    std::error_code filesystemError;
+    std::filesystem::permissions(
+        sourcePath,
+        std::filesystem::perms::owner_read
+            | std::filesystem::perms::owner_write
+            | std::filesystem::perms::owner_exec,
+        std::filesystem::perm_options::replace,
+        filesystemError
+    );
+    require(!filesystemError, "could not mark test host executable");
+
+    ScopedEnvironmentVariable homeVariable("HOME", home.string());
+    ScopedEnvironmentVariable xdgVariable(
+        "XDG_CONFIG_HOME",
+        xdgConfigHome.string()
+    );
+    aot::InstallOptions options;
+    options.installBinary = true;
+
+    std::string error;
+    require(
+        aot::installFirefoxHost(sourcePath, error, options),
+        "default binary installation failed: " + error
+    );
+
+    const auto installedPath = home / ".local" / "bin" / "always_on_top";
+    require(
+        readFile(installedPath) == "native host binary",
+        "binary was not copied to the default Linux user location"
+    );
+    require(
+        (std::filesystem::status(installedPath).permissions()
+         & std::filesystem::perms::owner_exec)
+            != std::filesystem::perms::none,
+        "installed binary is not executable"
+    );
+    const auto manifestPath = xdgConfigHome / "mozilla"
+        / "native-messaging-hosts" / "always_on_top.json";
+    require(
+        readFile(manifestPath).find(installedPath.string()) != std::string::npos,
+        "default manifest does not point to the installed binary"
+    );
+}
+
+void testLinuxBinaryInstallUsesCustomDirectory()
+{
+    TemporaryDirectory temporaryDirectory;
+    const auto home = temporaryDirectory.path() / "home";
+    const auto sourcePath =
+        temporaryDirectory.path() / "downloads" / "always_on_top";
+    const auto binaryDirectory = temporaryDirectory.path() / "stable-bin";
+    const auto manifestDirectory =
+        temporaryDirectory.path() / "librewolf" / "native-messaging-hosts";
+    std::filesystem::create_directories(sourcePath.parent_path());
+    {
+        std::ofstream source(sourcePath, std::ios::binary);
+        source << "native host binary";
+    }
+
+    ScopedEnvironmentVariable homeVariable("HOME", home.string());
+    aot::InstallOptions options;
+    options.manifestDirectory = manifestDirectory;
+    options.binaryDirectory = binaryDirectory;
+
+    std::string error;
+    require(
+        aot::installFirefoxHost(sourcePath, error, options),
+        "custom binary installation failed: " + error
+    );
+
+    const auto installedPath = binaryDirectory / "always_on_top";
+    require(
+        readFile(installedPath) == "native host binary",
+        "binary was not copied to the requested directory"
+    );
+    const auto manifestPath = manifestDirectory / "always_on_top.json";
+    require(
+        readFile(manifestPath).find(installedPath.string()) != std::string::npos,
+        "custom manifest does not point to the copied binary"
+    );
+    require(
+        !std::filesystem::exists(
+            home / ".mozilla" / "native-messaging-hosts" / "always_on_top.json"
+        ),
+        "custom manifest installation also wrote a default Firefox manifest"
+    );
+}
+
+void testLinuxDefaultXdgConfigDirectory()
+{
+    TemporaryDirectory temporaryDirectory;
+    const auto home = temporaryDirectory.path() / "home";
+    ScopedEnvironmentVariable homeVariable("HOME", home.string());
+    ScopedEnvironmentVariable xdgVariable("XDG_CONFIG_HOME", std::nullopt);
+
+    std::string error;
+    require(
+        aot::installFirefoxHost("/opt/always_on_top", error),
+        "Linux host installation without XDG_CONFIG_HOME failed: " + error
+    );
+    require(
+        std::filesystem::exists(
+            home / ".config" / "mozilla" / "native-messaging-hosts"
+            / "always_on_top.json"
+        ),
+        "unset XDG_CONFIG_HOME did not fall back to ~/.config"
+    );
+}
+#endif
 
 std::string frame(const std::string& payload)
 {
@@ -171,6 +475,13 @@ int main()
         testJsonResultEscaping();
         testWaylandDetection();
         testKWinScriptContents();
+#ifdef __linux__
+        testLinuxDefaultManifestDirectories();
+        testLinuxCustomManifestDirectory();
+        testLinuxBinaryInstallUsesDefaultDirectory();
+        testLinuxBinaryInstallUsesCustomDirectory();
+        testLinuxDefaultXdgConfigDirectory();
+#endif
     } catch (const std::exception& exception) {
         std::cerr << "Test failure: " << exception.what() << '\n';
         return 1;

@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -74,10 +75,26 @@ bool writeManifest(
     return true;
 }
 
-} // namespace
+bool resolveManifestDirectory(
+    const std::filesystem::path& requestedDirectory,
+    std::filesystem::path& resolvedDirectory,
+    std::string& error
+)
+{
+    std::error_code filesystemError;
+    resolvedDirectory =
+        std::filesystem::absolute(requestedDirectory, filesystemError);
+    if (filesystemError) {
+        error = "Could not resolve manifest directory "
+            + pathToUtf8(requestedDirectory) + ": "
+            + filesystemError.message();
+        return false;
+    }
+    return true;
+}
 
-bool installFirefoxHost(
-    const std::filesystem::path& executablePath,
+bool defaultBinaryDirectory(
+    std::filesystem::path& directory,
     std::string& error
 )
 {
@@ -87,11 +104,121 @@ bool installFirefoxHost(
         error = "LOCALAPPDATA is not set";
         return false;
     }
-    const std::filesystem::path manifestPath =
-        std::filesystem::path(localAppData)
-        / L"Mozilla" / L"NativeMessagingHosts" / L"always_on_top.json";
+    directory = std::filesystem::path(localAppData)
+        / L"Programs" / L"FirefoxAlwaysOnTop";
+#else
+    const char* home = std::getenv("HOME");
+    if (home == nullptr || home[0] == '\0') {
+        error = "HOME is not set";
+        return false;
+    }
+    directory = std::filesystem::path(home) / ".local" / "bin";
+#endif
+    return true;
+}
 
-    if (!writeManifest(manifestPath, executablePath, error)) {
+std::filesystem::path installedBinaryFileName()
+{
+#ifdef _WIN32
+    return L"always_on_top.exe";
+#else
+    return "always_on_top";
+#endif
+}
+
+bool copyExecutable(
+    const std::filesystem::path& sourcePath,
+    const std::filesystem::path& requestedDirectory,
+    std::filesystem::path& installedPath,
+    std::string& error
+)
+{
+    std::filesystem::path directory;
+    if (!resolveManifestDirectory(requestedDirectory, directory, error)) {
+        return false;
+    }
+
+    std::error_code filesystemError;
+    std::filesystem::create_directories(directory, filesystemError);
+    if (filesystemError) {
+        error = "Could not create binary directory " + pathToUtf8(directory)
+            + ": " + filesystemError.message();
+        return false;
+    }
+
+    installedPath = directory / installedBinaryFileName();
+    filesystemError.clear();
+    if (std::filesystem::exists(installedPath, filesystemError)
+        && !filesystemError) {
+        const bool sameFile =
+            std::filesystem::equivalent(sourcePath, installedPath, filesystemError);
+        if (!filesystemError && sameFile) {
+            return true;
+        }
+    }
+
+    filesystemError.clear();
+    if (!std::filesystem::copy_file(
+            sourcePath,
+            installedPath,
+            std::filesystem::copy_options::overwrite_existing,
+            filesystemError
+        )) {
+        error = "Could not install executable to " + pathToUtf8(installedPath)
+            + ": " + filesystemError.message();
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool installFirefoxHost(
+    const std::filesystem::path& executablePath,
+    std::string& error,
+    const InstallOptions& options
+)
+{
+    error.clear();
+    std::filesystem::path hostExecutablePath = executablePath;
+    if (options.installBinary || !options.binaryDirectory.empty()) {
+        std::filesystem::path binaryDirectory = options.binaryDirectory;
+        if (binaryDirectory.empty()
+            && !defaultBinaryDirectory(binaryDirectory, error)) {
+            return false;
+        }
+        if (!copyExecutable(
+                executablePath,
+                binaryDirectory,
+                hostExecutablePath,
+                error
+            )) {
+            return false;
+        }
+    }
+
+#ifdef _WIN32
+    std::filesystem::path resolvedDirectory;
+    if (options.manifestDirectory.empty()) {
+        const wchar_t* localAppData = _wgetenv(L"LOCALAPPDATA");
+        if (localAppData == nullptr || localAppData[0] == L'\0') {
+            error = "LOCALAPPDATA is not set";
+            return false;
+        }
+        resolvedDirectory =
+            std::filesystem::path(localAppData)
+            / L"Mozilla" / L"NativeMessagingHosts";
+    } else if (!resolveManifestDirectory(
+                   options.manifestDirectory,
+                   resolvedDirectory,
+                   error
+               )) {
+        return false;
+    }
+    const std::filesystem::path manifestPath =
+        resolvedDirectory / L"always_on_top.json";
+
+    if (!writeManifest(manifestPath, hostExecutablePath, error)) {
         return false;
     }
 
@@ -139,11 +266,48 @@ bool installFirefoxHost(
         error = "HOME is not set";
         return false;
     }
-    const std::filesystem::path manifestPath =
-        std::filesystem::path(home)
-        / ".mozilla" / "native-messaging-hosts" / "always_on_top.json";
-    if (!writeManifest(manifestPath, executablePath, error)) {
-        return false;
+
+    if (!options.manifestDirectory.empty()) {
+        std::filesystem::path resolvedDirectory;
+        if (!resolveManifestDirectory(
+                options.manifestDirectory,
+                resolvedDirectory,
+                error
+            )) {
+            return false;
+        }
+        return writeManifest(
+            resolvedDirectory / "always_on_top.json",
+            hostExecutablePath,
+            error
+        );
+    }
+
+    const std::filesystem::path homeDirectory(home);
+    std::filesystem::path xdgConfigHome = homeDirectory / ".config";
+    const char* xdgConfigValue = std::getenv("XDG_CONFIG_HOME");
+    if (xdgConfigValue != nullptr && xdgConfigValue[0] != '\0') {
+        const std::filesystem::path requestedXdgConfig(xdgConfigValue);
+        if (requestedXdgConfig.is_absolute()) {
+            xdgConfigHome = requestedXdgConfig;
+        }
+    }
+
+    const std::vector<std::filesystem::path> manifestPaths{
+        xdgConfigHome / "mozilla" / "native-messaging-hosts"
+            / "always_on_top.json",
+        homeDirectory / ".mozilla" / "native-messaging-hosts"
+            / "always_on_top.json",
+    };
+    for (std::size_t index = 0; index < manifestPaths.size(); ++index) {
+        if (index != 0
+            && manifestPaths[index].lexically_normal()
+                == manifestPaths[0].lexically_normal()) {
+            continue;
+        }
+        if (!writeManifest(manifestPaths[index], hostExecutablePath, error)) {
+            return false;
+        }
     }
 #endif
     return true;

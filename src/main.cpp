@@ -98,6 +98,12 @@ void printUsage(std::ostream& output)
               "\n"
               "Usage:\n"
               "  always_on_top --install  Register the host with Firefox\n"
+              "  always_on_top --install --with-binary\n"
+              "                           Copy to the standard user location, then register\n"
+              "  always_on_top --install --binary-dir DIRECTORY\n"
+              "                           Copy to a custom location, then register\n"
+              "  always_on_top --install --manifest-dir DIRECTORY\n"
+              "                           Use a custom browser manifest directory\n"
               "  always_on_top --help     Show this help\n"
               "  always_on_top            Toggle the window under the pointer\n"
               "\n"
@@ -130,7 +136,38 @@ int main(int argc, char** argv)
         return 0;
     }
 
-    if (argc == 2 && std::string(argv[1]) == "--install") {
+    if (argc >= 2 && std::string(argv[1]) == "--install") {
+        aot::InstallOptions options;
+        bool manifestDirectorySpecified = false;
+        bool binaryDirectorySpecified = false;
+        int argumentIndex = 2;
+        while (argumentIndex < argc) {
+            const std::string argument(argv[argumentIndex]);
+            if (argument == "--with-binary" && !options.installBinary) {
+                options.installBinary = true;
+                ++argumentIndex;
+            } else if (argument == "--manifest-dir"
+                       && !manifestDirectorySpecified
+                       && argumentIndex + 1 < argc
+                       && argv[argumentIndex + 1][0] != '\0') {
+                options.manifestDirectory =
+                    std::filesystem::u8path(argv[argumentIndex + 1]);
+                manifestDirectorySpecified = true;
+                argumentIndex += 2;
+            } else if (argument == "--binary-dir"
+                       && !binaryDirectorySpecified
+                       && argumentIndex + 1 < argc
+                       && argv[argumentIndex + 1][0] != '\0') {
+                options.binaryDirectory =
+                    std::filesystem::u8path(argv[argumentIndex + 1]);
+                binaryDirectorySpecified = true;
+                argumentIndex += 2;
+            } else {
+                printUsage(std::cerr);
+                return 2;
+            }
+        }
+
         const auto executablePath = resolveExecutablePath(argv[0]);
         if (executablePath.empty()) {
             std::cerr << "Could not resolve the executable path.\n";
@@ -138,7 +175,7 @@ int main(int argc, char** argv)
         }
 
         std::string error;
-        if (!aot::installFirefoxHost(executablePath, error)) {
+        if (!aot::installFirefoxHost(executablePath, error, options)) {
             std::cerr << "Firefox host installation failed: " << error << '\n';
             return 1;
         }

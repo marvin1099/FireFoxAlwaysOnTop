@@ -30,7 +30,35 @@ cmake --install build --prefix "$HOME/.local"
 "$HOME/.local/bin/always_on_top" --install
 ```
 
-The host registers itself with Firefox. Keep the executable at the registered path.
+By default, the installer writes the manifest to both Firefox locations:
+`$XDG_CONFIG_HOME/mozilla/native-messaging-hosts` (or
+`~/.config/mozilla/native-messaging-hosts` when `XDG_CONFIG_HOME` is unset) and
+the legacy `~/.mozilla/native-messaging-hosts` directory. `--install` leaves
+the executable where it is and registers that path. If you are installing a
+downloaded binary, add `--with-binary` to copy it to
+`~/.local/bin/always_on_top` before registering it:
+
+```sh
+./always_on_top-linux-x86_64 --install --with-binary
+```
+
+Use `--binary-dir DIRECTORY` instead to copy it into a different directory.
+Keep the installed executable at its registered path.
+
+#### LibreWolf on Linux
+
+LibreWolf commonly uses `~/.librewolf/native-messaging-hosts` for user-level
+native messaging manifests. Install the manifest there explicitly:
+
+```sh
+"./always_on_top-linux-x86_64" --install --with-binary \
+  --manifest-dir "$HOME/.librewolf/native-messaging-hosts"
+```
+
+`--manifest-dir` writes `always_on_top.json` to the chosen directory instead of
+the Firefox defaults. The binary is copied to `~/.local/bin/always_on_top`.
+If your LibreWolf package uses a different manifest location, substitute that
+directory.
 
 ### Windows
 
@@ -39,14 +67,37 @@ Build with CMake and Visual Studio, then run the executable with `--install`:
 ```powershell
 cmake -S . -B build -A x64
 cmake --build build --config Release
-.\build\Release\always_on_top.exe --install
+.\build\Release\always_on_top.exe --install --with-binary
 ```
 
-Installation registers the host for the current Windows user. Keep the executable at its registered path.
+`--with-binary` copies the executable to
+`%LOCALAPPDATA%\Programs\FirefoxAlwaysOnTop\always_on_top.exe` before
+registering it for the current Windows user. Use `--binary-dir DIRECTORY` to
+choose a different copy destination. Keep the installed executable at its
+registered path.
+
+#### LibreWolf on Windows
+
+You can choose a manifest directory for LibreWolf (or another Firefox-based
+browser) with `--manifest-dir`:
+
+```powershell
+.\build\Release\always_on_top.exe --install --with-binary `
+  --manifest-dir "$env:APPDATA\LibreWolf\NativeMessagingHosts"
+```
+
+On Windows, the installer registers the manifest's chosen path in the current
+user's Mozilla native-messaging registry key; the directory name itself is
+arbitrary. The executable is copied to its standard user location described
+above. Keep the installed executable at its registered path.
 
 ## Prebuilt binaries
 
-Releases include Linux x86-64 and Windows x64 binaries plus `SHA256SUMS`. Download from the [latest release](https://github.com/marvin1099/FireFoxAlwaysOnTop/releases/latest) and run the binary with `--install`.
+Releases include Linux x86-64 and Windows x64 binaries plus `SHA256SUMS`.
+Download from the [latest release](https://github.com/marvin1099/FireFoxAlwaysOnTop/releases/latest).
+For a downloaded executable, use `--install --with-binary` to copy it into a
+stable per-user location before registration; `--install` alone records the
+downloaded file's current path.
 
 ## Tests and CI
 
