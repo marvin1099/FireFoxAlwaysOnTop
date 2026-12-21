@@ -1,0 +1,94 @@
+name: Release native host binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+          - os: windows-latest
+            platform: windows-x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux-x86_64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libx11-dev qt6-base-dev
+
+      - name: Configure Unix build
+        if: matrix.platform == 'linux-x86_64'
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+
+      - name: Configure Windows build
+        if: matrix.platform == 'windows-x86_64'
+        run: cmake -S . -B build -A x64 -DBUILD_TESTING=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package Linux binary
+        if: matrix.platform == 'linux-x86_64'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp build/always_on_top dist/always_on_top-linux-x86_64
+          chmod +x dist/always_on_top-linux-x86_64
+
+      - name: Package Windows binary
+        if: matrix.platform == 'windows-x86_64'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Copy-Item build/Release/always_on_top.exe dist/always_on_top-windows-x86_64.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd release-assets
+          sha256sum always_on_top-* > SHA256SUMS
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          generate_release_notes: true
+          body: |
+            Functional Firefox native messaging host binaries are provided for Linux and Windows.
+
+            Run a binary with `--install` to register it with Firefox. See the repository README for platform notes.
+          files: release-assets/*
+          fail_on_unmatched_files: true
