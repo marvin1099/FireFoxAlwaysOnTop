@@ -36,33 +36,23 @@
           <div class="app">
             <!-- Helper container to get rid of gradient when hover -->
             <div class="helper"></div>
-            <h1>Always on Top application</h1>
+            <h1>Firefox native host</h1>
             <p>
-              It is not possible to use Always On Top extension without native application as the feature isn't present in web extensions API. Please download
-              Always On Top application from<br />
-              <a
-                href="https://github.com/vm-devr/aot/releases/download/inst_admin/aot.exe"
-              >
-                github repository</a
-              ><br />
-              and run <i>AOT.exe</i> to install the app
-              <br />
-              <b
-                >After the installation do not remove or move AOT.exe or
-                aot_manifest.json it has created!!</b
-              >
+              The extension needs a native messaging host because browser
+              extensions cannot change the stacking state of desktop windows
+              directly. This repository provides a C++ host with a CMake build
+              and a Firefox registration command.
+              <br /><br />
+              <a href="https://github.com/marvin1099/FireFoxAlwaysOnTop/blob/master/README.md">
+                Build, install, and platform support</a>
             </p>
           </div>
           <div class="info">
             <p>
-              <b>You shouldn't worry about the application:</b><br /><br />
-              You might check it with whatever antivirus you have<br />Even the
-              size of the file is so small you can't possibly put anything bad
-              inside<br />And finally, you can build the app from scratch using
-              its
-              <a href="https://github.com/vm-devr/aot/blob/master/src.cpp"
-                >source code</a
-              >
+              <b>Window-manager support is platform-specific.</b><br /><br />
+              Windows and EWMH-based X11 desktops are supported. KDE Plasma
+              Wayland can use the optional KWin backend. Other platforms,
+              including macOS, are not supported.
             </p>
           </div>
         </section>
