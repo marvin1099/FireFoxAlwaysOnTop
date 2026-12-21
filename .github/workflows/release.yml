@@ -89,6 +89,6 @@ jobs:
           body: |
             Functional Firefox native messaging host binaries are provided for Linux and Windows.
 
-            Run a binary with `--install` to register it with Firefox. See the repository README for platform notes.
+            Run a downloaded binary with `--install --with-binary` to copy it to a stable per-user location and register it. See the repository README for browser-specific manifest paths and platform notes.
           files: release-assets/*
           fail_on_unmatched_files: true
