@@ -1,6 +1,8 @@
 # Firefox Always on Top
 
-A C++ native messaging host for the [Firefox Always on Top extension](https://addons.mozilla.org/en-US/firefox/addon/always-on-top/). It toggles the window under the pointer where the OS and window manager support it.
+This repository provides a C++ on-device native messaging helper for the [Firefox Always on Top extension](https://addons.mozilla.org/en-US/firefox/addon/always-on-top/). It aims for the broadest practical cross-platform support and toggles the window under the pointer where the operating system and window manager allow it.
+
+The primary repository is [Codeberg](https://codeberg.org/marvin1099/FireFoxAlwaysOnTop); [GitHub](https://github.com/marvin1099/FireFoxAlwaysOnTop) is a mirror.
 
 ## Platform support
 
@@ -94,7 +96,8 @@ above. Keep the installed executable at its registered path.
 ## Prebuilt binaries
 
 Releases include Linux x86-64 and Windows x64 binaries plus `SHA256SUMS`.
-Download from the [latest release](https://github.com/marvin1099/FireFoxAlwaysOnTop/releases/latest).
+Download from the [latest Codeberg release](https://codeberg.org/marvin1099/FireFoxAlwaysOnTop/releases/latest)
+or the [GitHub mirror](https://github.com/marvin1099/FireFoxAlwaysOnTop/releases/latest).
 For a downloaded executable, use `--install --with-binary` to copy it into a
 stable per-user location before registration; `--install` alone records the
 downloaded file's current path.
@@ -109,4 +112,4 @@ Firefox passes a framed request over standard input/output. On success, the host
 
 ## License
 
-Licensed under the GNU Affero General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE).
+Licensed under the GNU Affero General Public License, version 3 only (AGPL-3.0-only). See [LICENSE](LICENSE).
